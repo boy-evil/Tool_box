@@ -1,0 +1,386 @@
+import { ScrollView, ListView, ComboBox, Switch, Palette } from "std-widgets.slint";
+import { Colors, Label, IconBtn, Pill, Field, NavRow } from "controls.slint";
+
+export struct AppItem {
+    id: int, name: string, path: string, group: string,
+    favorite: bool, missing: bool, icon: image,
+}
+export struct Candidate { name: string, path: string, selected: bool }
+
+component AppCard inherits Rectangle {
+    in property <AppItem> item;
+    in property <bool> list;
+    callback run();
+    callback edit();
+    callback favorite();
+    background: touch.pressed ? #eef4ff : white;
+    border-radius: list ? 16px : 20px;
+    border-width: 1.5px;
+    border-color: touch.has-hover ? #a8cbff : transparent;
+    animate background, border-color { duration: 130ms; }
+
+    Image {
+        x: 18px; width: root.list ? 38px : 46px; height: self.width;
+        source: root.item.icon.width > 0 ? root.item.icon : @image-url("icons/logo.svg");
+        opacity: root.item.missing ? 0.5 : 1;
+    }
+    Label {
+        x: root.list ? 72px : 78px;
+        width: parent.width - self.x - (root.list ? 98px : 48px);
+        y: parent.height / 2 - 25px; height: 25px;
+        font-size: 16px; font-weight: 600; text: root.item.name;
+    }
+    Label {
+        x: root.list ? 72px : 78px;
+        width: parent.width - self.x - (root.list ? 98px : 48px);
+        y: parent.height / 2 + 3px; height: 22px;
+        font-size: 12px; color: root.item.missing ? Colors.red : Colors.gray;
+        text: root.item.missing ? "文件已失效 · 点击修复" : root.list ? root.item.path : root.item.group;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {root.run();}
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) { root.edit(); }
+        }
+    }
+    IconBtn {
+        x: parent.width - (root.list ? 85px : 42px);
+        y: root.list ? (parent.height - self.height) / 2 : 9px;
+        icon: root.item.favorite ? @image-url("icons/filled.svg") : @image-url("icons/star.svg");
+        hint: root.item.favorite ? "取消收藏" : "收藏";
+        tint: root.item.favorite ? #ffad29 : #aab2c0;
+        clicked => {root.favorite();}
+    }
+    IconBtn {
+        x: parent.width - 42px;
+        y: root.list ? (parent.height - self.height) / 2 : parent.height - 41px;
+        icon: @image-url("icons/more.svg");
+        hint: "管理应用";
+        clicked => {root.edit();}
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "工具盒子";
+    icon: @image-url("icons/logo.svg");
+    preferred-width: 1080px;
+    preferred-height: 700px;
+    min-width: 834px;
+    min-height: 550px;
+    default-font-family: "Microsoft YaHei UI";
+    background: #f5f6fa;
+    init => { Palette.color-scheme = ColorScheme.light; }
+    in property <[AppItem]> apps;
+    in property <[string]> views;
+    in property <[int]> counts;
+    in property <[string]> group-options;
+    in property <int> view;
+    in property <bool> list-mode;
+    in property <bool> alphabetical;
+    in-out property <bool> minimize;
+    in-out property <string> query;
+    in-out property <string> toast;
+    in-out property <bool> dragging;
+    in-out property <int> dialog;
+    in-out property <string> draft-name;
+    in-out property <string> draft-path;
+    in-out property <int> draft-group;
+    in property <[Candidate]> candidates;
+    in-out property <string> scan-query;
+    in property <bool> all-visible;
+    callback filter-candidates();
+    in property <int> selected-count;
+    in property <string> scan-info;
+    in property <string> data-folder;
+    callback navigate(int);
+    callback filter();
+    callback open-file();
+    callback scan-folder();
+    callback launch(int);
+    callback star(int);
+    callback edit(int);
+    callback toggle-list(bool);
+    callback sort();
+    callback show-dialog(int);
+    callback dismiss();
+    callback confirm();
+    callback browse();
+    callback reveal();
+    callback select-candidate(int);
+    callback select-all();
+    public function reset-scroll() { results.content-y = 0px; }
+    public function focus-search() { search.focus(); }
+    public function focus-name() { name-field.focus(); }
+
+    private property <[image]> nav-icons: [@image-url("icons/apps.svg"), @image-url("icons/star.svg"), @image-url("icons/clock.svg"), @image-url("icons/folder.svg")];
+    private property <[color]> dots: [#5591ff, #ab83ff, #22c69d, #ffae45, #ff7b86, #44bedc];
+    sidebar := Rectangle {
+        width: 210px; x: 0px;
+        background: white;
+        Image { x: 26px; y: 28px; width: 40px; height: 40px; source: @image-url("icons/logo.svg"); }
+        Label {x: 77px; y: 28px; height: 40px; text: "工具盒子"; font-weight: 700; font-size: 21px;}
+        for ico[i] in root.nav-icons: NavRow {
+            x: 15px; y: 101px + i * 51px; width: parent.width - 30px;
+            icon: ico;
+            count: root.counts[i]; label: root.views[i];
+            active: root.view == i;
+            clicked => { root.navigate(i); }
+        }
+        Rectangle {x: 26px; width: parent.width - 52px; height: 1px; y: 320px; background: #edf0f5;}
+        Label {x: 29px; y: 334px; height: 32px; text: "我的分组"; font-weight: 600; font-size: 13px; color: #9299a8;}
+        IconBtn {
+            x: parent.width - 53px; y: 334px;
+            icon: @image-url("icons/plus.svg"); hint: "新建分组";
+            clicked => { root.show-dialog(2); }
+        }
+        ScrollView {
+            y: 376px; height: parent.height - self.y - 80px;
+            width: parent.width;
+            content-width: self.width;
+            content-height: max(self.height, (root.group-options.length - 1) * 49px);
+            for group[i] in root.group-options: NavRow {
+                visible: i > 0;
+                x: 15px; y: (i - 1) * 49px; width: sidebar.width - 30px;
+                label: group; count: root.counts[i+3];
+                dot: root.dots[mod(max(0, i - 1), 6)];
+                active: root.view == i + 3;
+                clicked => {root.navigate(i+3);}
+            }
+        }
+        if root.group-options.length == 1: Rectangle {
+            x: 18px; y: 376px; height: 42px; width: parent.width - 36px;
+            background: add-group.has-hover ? Colors.light : transparent; border-radius: 13px;
+            Label { x: 11px; text: "创建第一个分组"; font-size: 13px; color: Colors.gray; }
+            add-group := TouchArea { mouse-cursor: pointer; clicked => {root.show-dialog(2);} }
+        }
+        Rectangle {
+            x: 15px; y: parent.height - 66px; width: parent.width - 30px; height: 46px;
+            border-radius: 14px;
+            background: settings.has-hover ? Colors.light : transparent;
+            Image { x: 15px; width: 20px; height: 20px; source: @image-url("icons/settings.svg"); colorize: #5e687b; }
+            Label { x: 48px; text: "设置"; font-size: 15px; }
+            settings := TouchArea { mouse-cursor: pointer; clicked => {root.show-dialog(6);} }
+        }
+    }
+
+    panel := Rectangle {
+        x: sidebar.width; width: parent.width - self.x;
+        search := Field {
+            x: 32px; y: 27px; width: min(460px, parent.width - 350px);
+            search: true; placeholder: "搜索应用、分组或路径";
+            value <=> root.query;
+            changed-text => {root.filter();}
+            submit => { if (root.dialog == 0 && root.apps.length > 0) {root.launch(root.apps[0].id);} }
+        }
+        Pill {
+            x: parent.width - 306px; y: 28px; width: 138px;
+            label: "扫描文件夹"; icon: @image-url("icons/scan.svg");
+            clicked => {root.scan-folder();}
+        }
+        Pill {
+            x: parent.width - 156px; y: 28px; width: 124px;
+            label: "添加应用"; icon: @image-url("icons/plus.svg"); primary: true;
+            clicked => {root.open-file();}
+        }
+        heading := Label {
+            x: 34px; y: 100px; height: 42px;
+            width: min(self.preferred-width, parent.width - 345px);
+            text: root.views[root.view]; font-size: 26px; font-weight: 700;
+        }
+        badge := Rectangle {
+            x: heading.x + heading.width + 12px; y: 109px;
+            height: 25px; width: max(29px, badge-text.preferred-width + 16px);
+            background: #e6edfc; border-radius: 13px;
+            badge-text := Label {text: root.apps.length; font-weight: 600; font-size: 13px; color: Colors.accent; horizontal-alignment: center;}
+        }
+        if root.view >= 4: IconBtn {
+            x: badge.x + badge.width + 6px; y: 105px;
+            icon: @image-url("icons/edit.svg"); hint: "编辑分组";
+            clicked => { root.show-dialog(3); }
+        }
+        if root.view != 2: Rectangle {
+            width: 114px; height: 36px; y: 104px;
+            x: parent.width - 246px;
+            border-radius: 12px;
+            background: sort-btn.has-hover ? #eaeef6 : transparent;
+            Image { x: 13px; source: @image-url("icons/sort.svg"); width: 17px; height: 17px; colorize: Colors.gray;}
+            Label { x: 38px; font-size: 13px; color: #636c7b; text: root.alphabetical ? "名称排序" : "最近添加";}
+            sort-btn := TouchArea {mouse-cursor: pointer; clicked => {root.sort();}}
+        }
+        Rectangle {
+            width: 84px; height: 36px; x: parent.width - self.width - 32px; y: 104px;
+            background: #e9ebf1; border-radius: 12px;
+            Rectangle {
+                width: 39px; height: 30px; x: root.list-mode ? 42px : 3px;
+                border-radius: 10px; background: white;
+                animate x { duration: 160ms; easing: ease-out; }
+            }
+            for ico[i] in [@image-url("icons/apps.svg"), @image-url("icons/list.svg")]: IconBtn {
+                width: 39px; height: 30px; x: 3px + i * 39px;
+                hint: i == 0 ? "卡片视图" : "列表视图";
+                icon: ico; tint: root.list-mode == (i == 1) ? Colors.accent : Colors.gray;
+                clicked => {root.toggle-list(i == 1);}
+            }
+        }
+        results := ScrollView {
+            x: 32px; width: parent.width - 44px;
+            y: 163px; height: parent.height - self.y - 8px;
+            property <int> cols: root.list-mode ? 1 : max(2, floor((self.width - 6px) / 248px));
+            property <length> cell-width: (self.width - 6px) / self.cols;
+            property <length> row-height: root.list-mode ? 84px : 110px;
+            content-width: self.width;
+            content-height: max(self.height, ceil(root.apps.length / self.cols) * self.row-height);
+            for app[i] in root.apps: AppCard {
+                x: mod(i, results.cols) * results.cell-width;
+                y: floor(i / results.cols) * results.row-height;
+                width: results.cell-width - 14px; height: results.row-height - 14px;
+                item: app; list: root.list-mode;
+                run => {root.launch(app.id);}
+                edit => {root.edit(app.id);}
+                favorite => {root.star(app.id);}
+            }
+        }
+        if root.apps.length == 0: Rectangle {
+            property <bool> initial: root.query == "" && (root.view == 0 || root.view >= 3);
+            y: 146px + (parent.height - 146px - self.height) * 0.40;
+            height: 274px;
+            Image {
+                width: 264px; height: 182px; y: 0;
+                source: @image-url("icons/empty.svg");
+            }
+            Label {
+                horizontal-alignment: center; y: 196px; height: 30px;
+                text: root.query != "" ? "没有匹配的应用" : root.view == 1 ? "还没有收藏" : root.view == 2 ? "还没有使用记录" : root.view == 0 ? "添加你的第一个应用" : "这个分组还是空的";
+                font-size: 20px; font-weight: 600;
+            }
+            Label {
+                horizontal-alignment: center; y: 235px; height: 26px;
+                color: Colors.gray;
+                text: root.query != "" ? "试试其他关键词，或切换到全部应用" : root.view == 1 ? "点击应用上的星标，即可在这里快速找到它" : root.view == 2 ? "从工具盒子启动的应用会出现在这里" : "将程序或文件夹拖到这里，或点击右上角添加应用";
+            }
+            if initial: TouchArea {mouse-cursor: pointer; clicked => {root.open-file();}}
+        }
+    }
+
+    if root.dialog != 0: Rectangle {
+        background: #0f1a3555;
+        TouchArea {clicked => { root.dismiss(); }}
+    }
+    modal := Rectangle {
+        visible: root.dialog != 0;
+        property <bool> group-edit: root.dialog == 2 || root.dialog == 3;
+        property <bool> removing: root.dialog == 4 || root.dialog == 5;
+        property <bool> review: root.dialog == 8;
+        width: review ? 650px : 464px;
+        height: review ? min(parent.height - 54px, 600px) : root.dialog == 1 ? 428px : group-edit ? 242px : root.dialog == 6 ? 330px : 220px;
+        background: white; border-radius: 26px;
+        TouchArea {}
+        Label {
+            x: 28px; y: 24px; height: 32px; font-weight: 600; font-size: 21px;
+            text: ["", "管理应用", "新建分组", "编辑分组", "移除应用？", "删除分组？", "设置", "正在扫描文件夹", "选择要添加的应用"][root.dialog];
+        }
+        IconBtn {x: parent.width - 56px; y: 24px; icon: @image-url("icons/close.svg"); hint: "关闭"; clicked => {root.dismiss();}}
+        if modal.review: Field {
+            x: 270px; y: 20px; width: 302px; height: 38px;
+            value <=> root.scan-query; placeholder: "筛选名称或路径";
+            changed-text => {root.filter-candidates();}
+        }
+        if root.dialog == 1 || modal.group-edit: Label {
+            x: 28px; y: 69px; height: 24px; color: Colors.gray;
+            text: modal.group-edit ? "分组名称" : "显示名称";
+        }
+        name-field := Field {
+            visible: root.dialog == 1 || modal.group-edit;
+            x: 28px; y: 99px; width: parent.width - 56px;
+            value <=> root.draft-name; placeholder: modal.group-edit ? "例如，开发工具" : "应用名称";
+            submit => { if (root.dialog == 1 || modal.group-edit) {root.confirm();} }
+        }
+        if root.dialog == 1: Rectangle {
+            y: 158px; height: 174px;
+            Label {x: 28px; y: 0px; height: 24px; color: Colors.gray; text: "文件路径";}
+            Field {x: 28px; y: 30px; width: parent.width - 106px; value <=> root.draft-path;}
+            IconBtn {x: parent.width - 68px; y: 35px; icon: @image-url("icons/folder.svg"); tint: Colors.accent; size: 21px; hint: "更换文件"; clicked => {root.browse();}}
+            Label {x: 28px; y: 86px; height: 24px; color: Colors.gray; text: "所属分组";}
+            ComboBox {x: 28px; y: 118px; width: parent.width - 56px; height: 40px; model: root.group-options; current-index <=> root.draft-group;}
+        }
+        if modal.removing || root.dialog == 7: Label {
+            x: 28px; width: parent.width - 56px; height: 58px; y: 68px;
+            wrap: word-wrap; color: Colors.gray;
+            text: root.dialog == 4 ? "只从工具盒子中移除「" + root.draft-name + "」，电脑上的文件会保留。" : root.dialog == 5 ? "「" + root.draft-name + "」中的应用将移到未分组，所有文件都会保留。" : "正在查找可添加的程序和快捷方式…";
+        }
+        if root.dialog == 1 || root.dialog == 3: Pill {
+            x: 19px; y: parent.height - 66px; width: 68px; label: root.dialog == 1 ? "移除" : "删除"; danger: true;
+            clicked => {root.dialog = root.dialog == 1 ? 4 : 5;}
+        }
+        if root.dialog == 1: Pill {
+            x: 89px; y: parent.height - 66px; width: 100px;
+            label: "打开目录"; soft: true; clicked => {root.reveal();}
+        }
+        if root.dialog == 6: Rectangle {
+            y: 75px; height: 172px; x: 28px; width: parent.width - 56px;
+            Label {x: 0px; y: 0px; height: 36px; text: "启动应用后最小化工具盒子";}
+            Switch {x: parent.width - 52px; y: 4px; checked <=> root.minimize;}
+            Label {x: 0px; y: 56px; height: 24px; text: "数据目录"; color: Colors.gray;}
+            Label {x: 0px; y: 84px; height: 44px; width: parent.width - 88px; text: root.data-folder; wrap: char-wrap;}
+            Pill {x: parent.width - 78px; y: 85px; width: 78px; label: "打开"; soft: true; clicked => {root.reveal();}}
+            Label {x: 0px; y: 142px; height: 24px; text: "工具盒子  0.1.0     ·     Rust + Slint"; font-size: 13px; color: Colors.gray;}
+        }
+        if modal.review: Rectangle {
+            y: 64px; x: 26px; width: parent.width - 52px; height: parent.height - 148px;
+            Label {x: 6px; y: 0px; height: 34px; width: parent.width - 106px; text: root.scan-info; font-size: 13px; color: Colors.gray;}
+            Pill {
+                width: 96px; height: 34px; y: 0px; x: parent.width - self.width; soft: true;
+                enabled: root.candidates.length > 0;
+                label: root.all-visible ? "取消全选" : root.scan-query == "" ? "全选" : "全选匹配项";
+                clicked => {root.select-all();}
+            }
+            if root.candidates.length == 0: Label {
+                text: "没有匹配的文件"; color: Colors.gray;
+            }
+            ListView {
+                y: 44px; height: parent.height - 104px; width: parent.width;
+                for option[i] in root.candidates: Rectangle {
+                    height: 60px;
+                    background: check.has-hover ? Colors.light : transparent; border-radius: 12px;
+                    Rectangle {
+                        width: 20px; height: 20px; x: 10px;
+                        border-radius: 7px; border-width: 1.5px;
+                        border-color: option.selected ? Colors.accent : #c1c6d1;
+                        background: option.selected ? Colors.accent : white;
+                        if option.selected: Image {source: @image-url("icons/check.svg"); width: 15px; height: 15px; colorize: white;}
+                    }
+                    Label {x: 44px; y: 6px; height: 23px; width: parent.width - 67px; text: option.name; font-weight: 600;}
+                    Label {x: 44px; y: 30px; height: 22px; width: parent.width - 67px; text: option.path; font-size: 12px; color: Colors.gray;}
+                    check := TouchArea {mouse-cursor: pointer; clicked => {root.select-candidate(i);}}
+                }
+            }
+            Label {x: 6px; y: parent.height - 40px; height: 36px; text: "添加到";}
+            ComboBox {x: 72px; y: parent.height - 40px; width: 238px; height: 36px; model: root.group-options; current-index <=> root.draft-group;}
+        }
+        if root.dialog != 7: Pill {
+            x: parent.width - self.width - 26px; y: parent.height - 66px;
+            width: modal.review ? 136px : 100px;
+            primary: true; danger: modal.removing;
+            enabled: !modal.review || root.selected-count > 0;
+            label: modal.review ? "添加 (" + root.selected-count + ")" : root.dialog == 4 ? "移除" : root.dialog == 5 ? "删除" : root.dialog == 2 ? "创建" : "保存";
+            clicked => {root.confirm();}
+        }
+        Pill {
+            x: parent.width - (root.dialog == 7 ? 126px : modal.review ? 272px : 236px); y: parent.height - 66px;
+            width: 100px; soft: true; label: "取消";
+            clicked => {root.dismiss();}
+        }
+    }
+    if root.dragging: Rectangle {
+        background: #edf5ffee;
+        border-width: 3px; border-color: Colors.accent;
+        Label {horizontal-alignment: center; text: "松开鼠标，添加到工具盒子"; font-size: 24px; color: Colors.accent;}
+    }
+    if root.toast != "": Rectangle {
+        y: parent.height - self.height - 22px;
+        width: min(parent.width - 60px, msg.preferred-width + 40px);
+        height: 46px; border-radius: 23px; background: #252a34ee;
+        msg := Label {x: 20px; width: parent.width - 40px; color: white; text: root.toast; horizontal-alignment: center;}
+    }
+}

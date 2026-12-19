@@ -1,0 +1,148 @@
+export global Colors {
+    out property <color> accent: #2877ff;
+    out property <color> ink: #191c24;
+    out property <color> gray: #707888;
+    out property <color> light: #f2f4f8;
+    out property <color> blue-bg: #e9f1ff;
+    out property <color> red: #ed5153;
+}
+
+export component Label inherits Text {
+    color: Colors.ink;
+    font-size: 14px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component IconBtn inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint: Colors.gray;
+    in property <length> size: 18px;
+    in property <string> hint;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: hint;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: t.pressed ? #dae6fa : t.has-hover ? #0a377011 : transparent;
+    animate background {duration: 120ms;}
+    Image { width: root.size; height: root.size; source: root.icon; colorize: root.tint; }
+    t := TouchArea { mouse-cursor: pointer; clicked => {root.clicked();} }
+}
+
+export component Pill inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> soft;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: label;
+    height: 42px;
+    border-radius: self.height / 2;
+    private property <color> base: primary ? (danger ? Colors.red : Colors.accent) : soft ? Colors.light : white;
+    background: t.pressed ? base.darker(13%) : t.has-hover ? base.darker(5%) : base;
+    opacity: enabled ? 1 : 0.45;
+    animate background {duration: 140ms;}
+    HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        if root.icon.width > 0: Rectangle {
+            width: 17px;
+            Image {source: root.icon; width: 17px; height: 17px; colorize: title.color;}
+        }
+        title := Label {
+            text: root.label;
+            color: root.primary ? white : root.danger ? Colors.red : Colors.ink;
+            font-weight: 600;
+        }
+    }
+    t := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {root.clicked();}
+    }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> value <=> input.text;
+    in property <string> placeholder;
+    in property <bool> search;
+    callback changed-text();
+    callback submit();
+    forward-focus: input;
+    height: 44px;
+    border-radius: search ? 22px : 13px;
+    background: search ? white : Colors.light;
+    border-width: 1.5px;
+    border-color: input.has-focus ? Colors.accent : transparent;
+    animate border-color {duration: 150ms;}
+    if search: Image {
+        source: @image-url("icons/search.svg");
+        x: 16px; width: 19px; height: 19px; colorize: #8791a2;
+    }
+    if search && value == "": Rectangle {
+        width: 56px; height: 24px; border-radius: 7px;
+        x: parent.width - self.width - 13px;
+        background: Colors.light;
+        Label { color: Colors.gray; text: "Ctrl K"; font-size: 12px; horizontal-alignment: center; }
+    }
+    if search && value != "": IconBtn {
+        x: parent.width - 39px;
+        icon: @image-url("icons/close.svg");
+        hint: "清空搜索";
+        clicked => {root.value = ""; root.changed-text(); input.focus();}
+    }
+    if value == "": Label {
+        x: input.x; width: input.width;
+        text: root.placeholder; color: #939bab;
+    }
+    input := TextInput {
+        x: root.search ? 46px : 14px;
+        width: parent.width - self.x - (root.search ? (root.value == "" ? 75px : 42px) : 14px);
+        height: parent.height;
+        single-line: true;
+        font-size: 14px;
+        color: Colors.ink;
+        vertical-alignment: center;
+        selection-background-color: Colors.accent;
+        edited => {root.changed-text();}
+        accepted => {root.submit();}
+    }
+}
+
+export component NavRow inherits Rectangle {
+    in property <string> label;
+    in property <int> count;
+    in property <image> icon;
+    in property <color> dot;
+    in property <bool> active;
+    callback clicked();
+    height: 46px;
+    border-radius: 14px;
+    background: active ? Colors.blue-bg : t.has-hover ? Colors.light : transparent;
+    animate background {duration: 160ms;}
+    if icon.width > 0: Image {
+        x: 15px; width: 20px; height: 20px;
+        source: root.icon; colorize: root.active ? Colors.accent : #5f6776;
+    }
+    if icon.width == 0: Rectangle {
+        x: 20px; width: 10px; height: 10px; border-radius: 5px;
+        background: root.dot;
+    }
+    Label {
+        x: 48px; width: parent.width - 100px;
+        text: root.label; color: root.active ? Colors.accent : #333846;
+        font-size: 15px;
+        font-weight: root.active ? 600 : 400;
+    }
+    Label {
+        x: parent.width - 51px; width: 35px;
+        horizontal-alignment: right;
+        text: root.count; color: root.active ? Colors.accent : #929aab; font-size: 13px;
+    }
+    t := TouchArea { mouse-cursor: pointer; clicked => {root.clicked();} }
+}
