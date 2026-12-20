@@ -74,6 +74,7 @@ pub fn install_events(ui: &AppWindow, on_drop: impl Fn(Vec<PathBuf>) + 'static) 
             return EventResult::Propagate;
         };
         match event {
+            WindowEvent::Focused(false) => ui.invoke_cancel_reorder(),
             WindowEvent::HoveredFile(_) if ui.get_dialog() == 0 => ui.set_dragging(true),
             WindowEvent::HoveredFileCancelled => ui.set_dragging(false),
             WindowEvent::DroppedFile(path) => {
@@ -102,7 +103,9 @@ pub fn install_events(ui: &AppWindow, on_drop: impl Fn(Vec<PathBuf>) + 'static) 
                         return EventResult::PreventDefault;
                     }
                     Key::Named(NamedKey::Escape) => {
-                        if ui.get_dialog() != 0 {
+                        if ui.get_holding_card() {
+                            ui.invoke_cancel_reorder();
+                        } else if ui.get_dialog() != 0 {
                             ui.invoke_dismiss();
                         } else {
                             ui.set_query("".into());

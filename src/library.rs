@@ -21,6 +21,8 @@ pub struct Entry {
     pub group: String,
     pub favorite: bool,
     pub last_used: u64,
+    #[serde(default)]
+    pub position: Option<usize>,
 }
 
 #[derive(Default, Clone, Serialize, Deserialize, Debug)]
@@ -30,6 +32,7 @@ pub struct Library {
     pub groups: Vec<String>,
     pub list_view: bool,
     pub alphabetical: bool,
+    pub manual_sort: bool,
     pub minimize: bool,
 }
 
@@ -42,14 +45,14 @@ pub struct Store {
 impl Store {
     pub fn open(base: &Path) -> Result<Self> {
         let dir = base.join("data");
-        fs::create_dir_all(&dir).context("请把工具盒子放在可写入的文件夹中")?;
+        fs::create_dir_all(&dir).context("请把 Toolbox 放在可写入的文件夹中")?;
         let lock = File::options()
             .create(true)
             .truncate(false)
             .write(true)
             .open(dir.join("library.lock"))?;
         lock.try_lock()
-            .context("无法锁定清单，请检查是否已打开工具盒子")?;
+            .context("无法锁定清单，请检查是否已打开 Toolbox")?;
         let file = dir.join("library.json");
         let mut library: Library = if file.try_exists()? {
             serde_json::from_slice(&fs::read(&file)?)
@@ -138,8 +141,52 @@ impl Library {
             indices.sort_by_key(|&i| std::cmp::Reverse(self.apps[i].last_used));
         } else if self.alphabetical {
             indices.sort_by_cached_key(|&i| self.apps[i].name.to_lowercase());
+        } else if self.manual_sort {
+            indices.sort_by_key(|&i| self.apps[i].position.unwrap_or(usize::MAX));
         }
         indices
+    }
+
+    pub fn cycle_sort(&mut self) {
+        if self.manual_sort {
+            self.manual_sort = false;
+        } else if self.alphabetical {
+            self.alphabetical = false;
+            self.manual_sort = self.apps.iter().any(|app| app.position.is_some());
+        } else {
+            self.alphabetical = true;
+        }
+    }
+
+    pub fn reorder(&mut self, view: usize, query: &str, from: usize, to: usize) -> Result<()> {
+        ensure!(view != 2, "最近使用按启动时间排列");
+        let mut visible = self.matches(view, query);
+        ensure!(
+            from < visible.len() && to < visible.len(),
+            "应用列表已更改，请重试"
+        );
+        if from == to {
+            return Ok(());
+        }
+        // Keep hidden entries in their slots and preserve the original insertion order.
+        let mut included = vec![false; self.apps.len()];
+        for &id in &visible {
+            included[id] = true;
+        }
+        let moved = visible.remove(from);
+        visible.insert(to, moved);
+        let mut reordered = visible.into_iter();
+        for (position, id) in self.matches(0, "").into_iter().enumerate() {
+            let id = if included[id] {
+                reordered.next().unwrap()
+            } else {
+                id
+            };
+            self.apps[id].position = Some(position);
+        }
+        self.alphabetical = false;
+        self.manual_sort = true;
+        Ok(())
     }
 
     pub fn add(&mut self, paths: Vec<PathBuf>, group: &str) -> usize {
@@ -153,6 +200,7 @@ impl Library {
                     group: group.to_owned(),
                     favorite: false,
                     last_used: 0,
+                    position: None,
                 });
             }
         }

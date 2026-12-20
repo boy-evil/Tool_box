@@ -1,4 +1,6 @@
 export global Colors {
+    out property <color> icon: #161616;
+    out property <color> icon-muted: #696969;
     out property <color> accent: #2877ff;
     out property <color> ink: #191c24;
     out property <color> gray: #707888;
@@ -16,7 +18,7 @@ export component Label inherits Text {
 
 export component IconBtn inherits Rectangle {
     in property <image> icon;
-    in property <color> tint: Colors.gray;
+    in property <color> tint: Colors.icon-muted;
     in property <length> size: 18px;
     in property <string> hint;
     callback clicked();
@@ -25,7 +27,7 @@ export component IconBtn inherits Rectangle {
     width: 32px;
     height: 32px;
     border-radius: 10px;
-    background: t.pressed ? #dae6fa : t.has-hover ? #0a377011 : transparent;
+    background: t.pressed ? #00000018 : t.has-hover ? #0000000c : transparent;
     animate background {duration: 120ms;}
     Image { width: root.size; height: root.size; source: root.icon; colorize: root.tint; }
     t := TouchArea { mouse-cursor: pointer; clicked => {root.clicked();} }
@@ -52,7 +54,7 @@ export component Pill inherits Rectangle {
         spacing: 7px;
         if root.icon.width > 0: Rectangle {
             width: 17px;
-            Image {source: root.icon; width: 17px; height: 17px; colorize: title.color;}
+            Image {source: root.icon; width: 17px; height: 17px; colorize: root.primary ? white : Colors.icon;}
         }
         title := Label {
             text: root.label;
@@ -82,7 +84,7 @@ export component Field inherits Rectangle {
     animate border-color {duration: 150ms;}
     if search: Image {
         source: @image-url("icons/search.svg");
-        x: 16px; width: 19px; height: 19px; colorize: #8791a2;
+        x: 16px; width: 19px; height: 19px; colorize: Colors.icon-muted;
     }
     if search && value == "": Rectangle {
         width: 56px; height: 24px; border-radius: 7px;
@@ -118,7 +120,6 @@ export component NavRow inherits Rectangle {
     in property <string> label;
     in property <int> count;
     in property <image> icon;
-    in property <color> dot;
     in property <bool> active;
     callback clicked();
     height: 46px;
@@ -127,11 +128,13 @@ export component NavRow inherits Rectangle {
     animate background {duration: 160ms;}
     if icon.width > 0: Image {
         x: 15px; width: 20px; height: 20px;
-        source: root.icon; colorize: root.active ? Colors.accent : #5f6776;
+        source: root.icon; colorize: root.active ? Colors.icon : Colors.icon-muted;
     }
     if icon.width == 0: Rectangle {
         x: 20px; width: 10px; height: 10px; border-radius: 5px;
-        background: root.dot;
+        border-width: 1.5px;
+        border-color: root.active ? Colors.icon : Colors.icon-muted;
+        background: root.active ? Colors.icon : transparent;
     }
     Label {
         x: 48px; width: parent.width - 100px;

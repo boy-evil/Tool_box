@@ -10,7 +10,8 @@ export struct Candidate { name: string, path: string, selected: bool }
 component AppCard inherits Rectangle {
     in property <AppItem> item;
     in property <bool> list;
-    callback run();
+    in property <bool> lifted;
+    callback contact(PointerEventKind, length, length);
     callback edit();
     callback favorite();
     background: touch.pressed ? #eef4ff : white;
@@ -21,7 +22,7 @@ component AppCard inherits Rectangle {
 
     Image {
         x: 18px; width: root.list ? 38px : 46px; height: self.width;
-        source: root.item.icon.width > 0 ? root.item.icon : @image-url("icons/logo.svg");
+        source: root.item.icon.width > 0 ? root.item.icon : @image-url("icons/logo.png");
         opacity: root.item.missing ? 0.5 : 1;
     }
     Label {
@@ -38,10 +39,14 @@ component AppCard inherits Rectangle {
         text: root.item.missing ? "文件已失效 · 点击修复" : root.list ? root.item.path : root.item.group;
     }
     touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {root.run();}
+        mouse-cursor: root.lifted ? grabbing : pointer;
         pointer-event(e) => {
-            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) { root.edit(); }
+            if (e.kind == PointerEventKind.cancel || e.button == PointerEventButton.left
+                || (self.pressed && e.kind == PointerEventKind.move)) {
+                root.contact(e.kind, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up) {
+                root.edit();
+            }
         }
     }
     IconBtn {
@@ -49,7 +54,7 @@ component AppCard inherits Rectangle {
         y: root.list ? (parent.height - self.height) / 2 : 9px;
         icon: root.item.favorite ? @image-url("icons/filled.svg") : @image-url("icons/star.svg");
         hint: root.item.favorite ? "取消收藏" : "收藏";
-        tint: root.item.favorite ? #ffad29 : #aab2c0;
+        tint: root.item.favorite ? Colors.icon : #999;
         clicked => {root.favorite();}
     }
     IconBtn {
@@ -62,8 +67,8 @@ component AppCard inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "工具盒子";
-    icon: @image-url("icons/logo.svg");
+    title: "Toolbox";
+    icon: @image-url("icons/logo.png");
     preferred-width: 1080px;
     preferred-height: 700px;
     min-width: 834px;
@@ -78,6 +83,7 @@ export component AppWindow inherits Window {
     in property <int> view;
     in property <bool> list-mode;
     in property <bool> alphabetical;
+    in property <bool> manual-sort;
     in-out property <bool> minimize;
     in-out property <string> query;
     in-out property <string> toast;
@@ -102,6 +108,8 @@ export component AppWindow inherits Window {
     callback edit(int);
     callback toggle-list(bool);
     callback sort();
+    callback reorder(int, int);
+    callback recent-hint();
     callback show-dialog(int);
     callback dismiss();
     callback confirm();
@@ -113,13 +121,85 @@ export component AppWindow inherits Window {
     public function focus-search() { search.focus(); }
     public function focus-name() { name-field.focus(); }
 
+    // Keep the original TouchArea under pointer capture while the other cards shift.
+    private property <int> held: -1;
+    out property <bool> holding-card: held >= 0;
+    out property <bool> reordering;
+    private property <length> cursor-x;
+    private property <length> cursor-y;
+    private property <length> start-x;
+    private property <length> start-y;
+    private property <bool> moved-away;
+    private property <bool> over-results: cursor-x >= 0px && cursor-x < results.width
+        && cursor-y >= 0px && cursor-y < results.height;
+    private property <int> destination: !reordering || !over-results ? held :
+        min(apps.length - 1, floor((cursor-y - results.content-y + 7px) / results.row-height) * results.cols
+            + min(results.cols - 1, floor((cursor-x + 7px) / results.cell-width)));
+
+    public function cancel-reorder() {
+        hold.running = false;
+        root.reordering = false;
+        root.held = -1;
+    }
+    hold := Timer {
+        interval: 350ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (root.view == 2) {
+                root.cancel-reorder();
+                root.recent-hint();
+            } else if (root.holding-card) {
+                root.reordering = true;
+            }
+        }
+    }
+    Timer {
+        interval: 16ms;
+        running: root.reordering && root.moved-away && root.over-results &&
+            (root.cursor-y < 36px || root.cursor-y > results.height - 36px);
+        triggered => {
+            results.content-y = clamp(results.content-y + (root.cursor-y < 36px ? 9px : -9px),
+                results.height - results.content-height, 0px);
+        }
+    }
+    pure function slot(i: int) -> int {
+        if (i > root.held && i <= root.destination) { return i - 1; }
+        if (i < root.held && i >= root.destination) { return i + 1; }
+        return i;
+    }
+    function handle-card(i: int, kind: PointerEventKind, px: length, py: length) {
+        if (kind != PointerEventKind.down && root.held != i) { return; }
+        root.cursor-x = px - results.absolute-position.x;
+        root.cursor-y = py - results.absolute-position.y;
+        if (kind == PointerEventKind.down) {
+            root.held = i;
+            root.start-x = root.cursor-x;
+            root.start-y = root.cursor-y;
+            root.moved-away = false;
+            hold.running = true;
+            return;
+        }
+        if (abs(root.cursor-x - root.start-x) > 6px || abs(root.cursor-y - root.start-y) > 6px) {
+            root.moved-away = true;
+        }
+        if (kind == PointerEventKind.cancel) {
+            root.cancel-reorder();
+        } else if (kind == PointerEventKind.up) {
+            let target = root.destination;
+            let launch-on-release = !root.reordering && !root.moved-away && root.over-results;
+            root.cancel-reorder();
+            if (target != i) { root.reorder(i, target); }
+            else if (launch-on-release) { root.launch(root.apps[i].id); }
+        }
+    }
+
     private property <[image]> nav-icons: [@image-url("icons/apps.svg"), @image-url("icons/star.svg"), @image-url("icons/clock.svg"), @image-url("icons/folder.svg")];
-    private property <[color]> dots: [#5591ff, #ab83ff, #22c69d, #ffae45, #ff7b86, #44bedc];
     sidebar := Rectangle {
         width: 210px; x: 0px;
         background: white;
-        Image { x: 26px; y: 28px; width: 40px; height: 40px; source: @image-url("icons/logo.svg"); }
-        Label {x: 77px; y: 28px; height: 40px; text: "工具盒子"; font-weight: 700; font-size: 21px;}
+        Image { x: 21px; y: 23px; width: 50px; height: 50px; source: @image-url("icons/logo.png"); }
+        Label {x: 77px; y: 28px; height: 40px; text: "Toolbox"; font-weight: 700; font-size: 21px;}
         for ico[i] in root.nav-icons: NavRow {
             x: 15px; y: 101px + i * 51px; width: parent.width - 30px;
             icon: ico;
@@ -143,7 +223,6 @@ export component AppWindow inherits Window {
                 visible: i > 0;
                 x: 15px; y: (i - 1) * 49px; width: sidebar.width - 30px;
                 label: group; count: root.counts[i+3];
-                dot: root.dots[mod(max(0, i - 1), 6)];
                 active: root.view == i + 3;
                 clicked => {root.navigate(i+3);}
             }
@@ -158,7 +237,7 @@ export component AppWindow inherits Window {
             x: 15px; y: parent.height - 66px; width: parent.width - 30px; height: 46px;
             border-radius: 14px;
             background: settings.has-hover ? Colors.light : transparent;
-            Image { x: 15px; width: 20px; height: 20px; source: @image-url("icons/settings.svg"); colorize: #5e687b; }
+            Image { x: 15px; width: 20px; height: 20px; source: @image-url("icons/settings.svg"); colorize: Colors.icon-muted; }
             Label { x: 48px; text: "设置"; font-size: 15px; }
             settings := TouchArea { mouse-cursor: pointer; clicked => {root.show-dialog(6);} }
         }
@@ -204,8 +283,8 @@ export component AppWindow inherits Window {
             x: parent.width - 246px;
             border-radius: 12px;
             background: sort-btn.has-hover ? #eaeef6 : transparent;
-            Image { x: 13px; source: @image-url("icons/sort.svg"); width: 17px; height: 17px; colorize: Colors.gray;}
-            Label { x: 38px; font-size: 13px; color: #636c7b; text: root.alphabetical ? "名称排序" : "最近添加";}
+            Image { x: 13px; source: @image-url("icons/sort.svg"); width: 17px; height: 17px; colorize: Colors.icon-muted;}
+            Label { x: 38px; font-size: 13px; color: #636c7b; text: root.reordering || root.manual-sort ? "手动排序" : root.alphabetical ? "名称排序" : "最近添加";}
             sort-btn := TouchArea {mouse-cursor: pointer; clicked => {root.sort();}}
         }
         Rectangle {
@@ -219,7 +298,7 @@ export component AppWindow inherits Window {
             for ico[i] in [@image-url("icons/apps.svg"), @image-url("icons/list.svg")]: IconBtn {
                 width: 39px; height: 30px; x: 3px + i * 39px;
                 hint: i == 0 ? "卡片视图" : "列表视图";
-                icon: ico; tint: root.list-mode == (i == 1) ? Colors.accent : Colors.gray;
+                icon: ico; tint: root.list-mode == (i == 1) ? Colors.icon : Colors.icon-muted;
                 clicked => {root.toggle-list(i == 1);}
             }
         }
@@ -231,14 +310,40 @@ export component AppWindow inherits Window {
             property <length> row-height: root.list-mode ? 84px : 110px;
             content-width: self.width;
             content-height: max(self.height, ceil(root.apps.length / self.cols) * self.row-height);
+            if root.reordering: Rectangle {
+                x: mod(root.destination, results.cols) * results.cell-width;
+                y: floor(root.destination / results.cols) * results.row-height;
+                width: results.cell-width - 14px; height: results.row-height - 14px;
+                border-radius: root.list-mode ? 16px : 20px;
+                background: Colors.blue-bg; border-color: #87b5ff; border-width: 2px;
+            }
             for app[i] in root.apps: AppCard {
-                x: mod(i, results.cols) * results.cell-width;
-                y: floor(i / results.cols) * results.row-height;
+                x: mod(root.slot(i), results.cols) * results.cell-width;
+                y: floor(root.slot(i) / results.cols) * results.row-height;
+                animate x, y { duration: root.reordering ? 120ms : 0ms; easing: ease-out; }
                 width: results.cell-width - 14px; height: results.row-height - 14px;
                 item: app; list: root.list-mode;
-                run => {root.launch(app.id);}
-                edit => {root.edit(app.id);}
+                lifted: root.reordering && i == root.held;
+                opacity: self.lifted ? 0 : 1;
+                contact(kind, px, py) => {root.handle-card(i, kind, px, py);}
+                edit => {if (!root.holding-card) {root.edit(app.id);}}
                 favorite => {root.star(app.id);}
+            }
+        }
+        if root.reordering: Rectangle {
+            x: clamp(results.x + root.cursor-x - 33px, 8px, panel.width - self.width - 8px);
+            y: clamp(results.y + root.cursor-y - 32px, 8px, panel.height - self.height - 8px);
+            width: min(232px, results.cell-width - 14px); height: 64px;
+            border-radius: 18px; background: white;
+            border-width: 1.5px; border-color: root.over-results ? Colors.accent : Colors.gray;
+            drop-shadow-blur: 14px; drop-shadow-offset-y: 4px; drop-shadow-color: #1a3a6930;
+            Image {
+                x: 14px; width: 38px; height: 38px;
+                source: root.apps[root.held].icon.width > 0 ? root.apps[root.held].icon : @image-url("icons/logo.png");
+            }
+            Label {
+                x: 64px; width: parent.width - 76px; font-weight: 600;
+                text: root.over-results ? root.apps[root.held].name : "松开取消排序";
             }
         }
         if root.apps.length == 0: Rectangle {
@@ -257,7 +362,7 @@ export component AppWindow inherits Window {
             Label {
                 horizontal-alignment: center; y: 235px; height: 26px;
                 color: Colors.gray;
-                text: root.query != "" ? "试试其他关键词，或切换到全部应用" : root.view == 1 ? "点击应用上的星标，即可在这里快速找到它" : root.view == 2 ? "从工具盒子启动的应用会出现在这里" : "将程序或文件夹拖到这里，或点击右上角添加应用";
+                text: root.query != "" ? "试试其他关键词，或切换到全部应用" : root.view == 1 ? "点击应用上的星标，即可在这里快速找到它" : root.view == 2 ? "从 Toolbox 启动的应用会出现在这里" : "将程序或文件夹拖到这里，或点击右上角添加应用";
             }
             if initial: TouchArea {mouse-cursor: pointer; clicked => {root.open-file();}}
         }
@@ -300,14 +405,14 @@ export component AppWindow inherits Window {
             y: 158px; height: 174px;
             Label {x: 28px; y: 0px; height: 24px; color: Colors.gray; text: "文件路径";}
             Field {x: 28px; y: 30px; width: parent.width - 106px; value <=> root.draft-path;}
-            IconBtn {x: parent.width - 68px; y: 35px; icon: @image-url("icons/folder.svg"); tint: Colors.accent; size: 21px; hint: "更换文件"; clicked => {root.browse();}}
+            IconBtn {x: parent.width - 68px; y: 35px; icon: @image-url("icons/folder.svg"); tint: Colors.icon; size: 21px; hint: "更换文件"; clicked => {root.browse();}}
             Label {x: 28px; y: 86px; height: 24px; color: Colors.gray; text: "所属分组";}
             ComboBox {x: 28px; y: 118px; width: parent.width - 56px; height: 40px; model: root.group-options; current-index <=> root.draft-group;}
         }
         if modal.removing || root.dialog == 7: Label {
             x: 28px; width: parent.width - 56px; height: 58px; y: 68px;
             wrap: word-wrap; color: Colors.gray;
-            text: root.dialog == 4 ? "只从工具盒子中移除「" + root.draft-name + "」，电脑上的文件会保留。" : root.dialog == 5 ? "「" + root.draft-name + "」中的应用将移到未分组，所有文件都会保留。" : "正在查找可添加的程序和快捷方式…";
+            text: root.dialog == 4 ? "只从 Toolbox 中移除「" + root.draft-name + "」，电脑上的文件会保留。" : root.dialog == 5 ? "「" + root.draft-name + "」中的应用将移到未分组，所有文件都会保留。" : "正在查找可添加的程序和快捷方式…";
         }
         if root.dialog == 1 || root.dialog == 3: Pill {
             x: 19px; y: parent.height - 66px; width: 68px; label: root.dialog == 1 ? "移除" : "删除"; danger: true;
@@ -319,12 +424,12 @@ export component AppWindow inherits Window {
         }
         if root.dialog == 6: Rectangle {
             y: 75px; height: 172px; x: 28px; width: parent.width - 56px;
-            Label {x: 0px; y: 0px; height: 36px; text: "启动应用后最小化工具盒子";}
+            Label {x: 0px; y: 0px; height: 36px; text: "启动应用后最小化 Toolbox";}
             Switch {x: parent.width - 52px; y: 4px; checked <=> root.minimize;}
             Label {x: 0px; y: 56px; height: 24px; text: "数据目录"; color: Colors.gray;}
             Label {x: 0px; y: 84px; height: 44px; width: parent.width - 88px; text: root.data-folder; wrap: char-wrap;}
             Pill {x: parent.width - 78px; y: 85px; width: 78px; label: "打开"; soft: true; clicked => {root.reveal();}}
-            Label {x: 0px; y: 142px; height: 24px; text: "工具盒子  0.1.0     ·     Rust + Slint"; font-size: 13px; color: Colors.gray;}
+            Label {x: 0px; y: 142px; height: 24px; text: "Toolbox  0.1.0     ·     Rust + Slint"; font-size: 13px; color: Colors.gray;}
         }
         if modal.review: Rectangle {
             y: 64px; x: 26px; width: parent.width - 52px; height: parent.height - 148px;
@@ -375,7 +480,7 @@ export component AppWindow inherits Window {
     if root.dragging: Rectangle {
         background: #edf5ffee;
         border-width: 3px; border-color: Colors.accent;
-        Label {horizontal-alignment: center; text: "松开鼠标，添加到工具盒子"; font-size: 24px; color: Colors.accent;}
+        Label {horizontal-alignment: center; text: "松开鼠标，添加到 Toolbox"; font-size: 24px; color: Colors.accent;}
     }
     if root.toast != "": Rectangle {
         y: parent.height - self.height - 22px;

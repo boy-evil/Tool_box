@@ -8,6 +8,74 @@ fn sample(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+fn names(lib: &Library, view: usize) -> Vec<&str> {
+    lib.matches(view, "")
+        .into_iter()
+        .map(|i| lib.apps[i].name.as_str())
+        .collect()
+}
+
+#[test]
+fn manual_order_persists_and_original_sort_options_are_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let paths = ["A.exe", "B.exe", "C.exe", "D.exe"].map(|name| sample(dir.path(), name));
+    store
+        .commit(|lib| {
+            lib.add(paths.to_vec(), "");
+            lib.reorder(0, "", 0, 2)
+        })
+        .unwrap();
+    drop(store);
+    let mut lib = Store::open(dir.path()).unwrap().library;
+    assert_eq!(names(&lib, 0), ["C", "B", "D", "A"]);
+    lib.cycle_sort();
+    assert_eq!(names(&lib, 0), ["D", "C", "B", "A"]);
+    lib.cycle_sort();
+    assert_eq!(names(&lib, 0), ["A", "B", "C", "D"]);
+    lib.cycle_sort();
+    assert_eq!(names(&lib, 0), ["C", "B", "D", "A"]);
+    lib.apps.remove(1);
+    lib.add(vec![sample(dir.path(), "E.exe")], "");
+    assert_eq!(names(&lib, 0), ["C", "D", "A", "E"]);
+}
+
+#[test]
+fn filtered_moves_preserve_hidden_slots_and_recent_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Library::default();
+    lib.set_group(None, "工具").unwrap();
+    for name in ["A", "B", "C", "D", "E"] {
+        let group = if name == "B" || name == "D" {
+            ""
+        } else {
+            "工具"
+        };
+        lib.add(vec![sample(dir.path(), &format!("{name}.exe"))], group);
+    }
+    lib.apps[0].favorite = true;
+    lib.apps[2].favorite = true;
+    lib.record_launch(4);
+    lib.record_launch(1);
+    lib.cycle_sort();
+    lib.reorder(4, "", 2, 0).unwrap();
+    assert_eq!(names(&lib, 0), ["E", "B", "A", "D", "C"]);
+    lib.reorder(1, "", 0, 1).unwrap();
+    assert_eq!(names(&lib, 0), ["E", "B", "C", "D", "A"]);
+    lib.reorder(0, "工具", 0, 2).unwrap();
+    assert_eq!(names(&lib, 0), ["C", "B", "A", "D", "E"]);
+    assert!(lib.reorder(2, "", 1, 0).is_err());
+    assert_eq!(names(&lib, 2), ["B", "E"]);
+    assert!(lib.reorder(4, "", 3, 0).is_err());
+}
+
+#[test]
+fn existing_entries_without_positions_remain_readable() {
+    let lib:Library = serde_json::from_str(r#"{"apps":[{"name":"A","path":"A.exe","group":"","favorite":false,"last_used":0}],"alphabetical":true}"#).unwrap();
+    assert!(lib.alphabetical && !lib.manual_sort);
+    assert_eq!(lib.apps[0].position, None);
+}
+
 #[test]
 fn add_filters_missing_duplicates_and_invalid_files() {
     let dir = tempfile::tempdir().unwrap();
@@ -230,7 +298,103 @@ fn ui_smoke() {
     ui.invoke_confirm();
     assert_eq!(ui.get_counts().row_data(1), Some(0));
     verify_launch(&c, dir.path());
+    verify_reorder(&c, dir.path(), snapshot);
     ui.hide().unwrap();
+}
+
+fn verify_reorder(c: &Controller, base: &Path, snapshot: impl Fn(&str)) {
+    use slint::platform::{PointerEventButton, WindowEvent, update_timers_and_animations};
+    let ui = &c.ui;
+    let launches = Rc::new(Cell::new(0));
+    let counter = launches.clone();
+    ui.on_launch(move |_| counter.set(counter.get() + 1));
+    ui.invoke_navigate(0);
+    ui.invoke_toggle_list(false);
+    ui.set_toast("".into());
+    let ids = || ui.get_apps().iter().map(|app| app.id).collect::<Vec<_>>();
+    let button = PointerEventButton::Left;
+    let pos = slint::LogicalPosition::new;
+    let press = |position| {
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button })
+    };
+    let motion = |position| {
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position })
+    };
+    let release = |position| {
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button })
+    };
+    let hold = |position| {
+        press(position);
+        assert!(ui.get_holding_card());
+        update_timers_and_animations();
+        thread::sleep(Duration::from_millis(420));
+        update_timers_and_animations();
+        assert!(ui.get_reordering());
+    };
+    let first = pos(282., 211.);
+    let third = pos(835., 211.);
+    let initial = ids();
+    snapshot("before-drag");
+    press(first);
+    release(first);
+    assert_eq!(launches.get(), 1);
+    hold(first);
+    release(first);
+    assert_eq!(launches.get(), 1);
+    hold(first);
+    motion(third);
+    snapshot("drag");
+    release(third);
+    let mut expected = initial.clone();
+    expected[..3].rotate_left(1);
+    assert_eq!(ids(), expected);
+    assert!(ui.get_manual_sort());
+    hold(third);
+    motion(first);
+    ui.invoke_cancel_reorder();
+    release(third);
+    assert_eq!(ids(), expected);
+    hold(first);
+    motion(pos(110., 230.));
+    release(pos(110., 230.));
+    assert_eq!(ids(), expected);
+    ui.invoke_toggle_list(true);
+    snapshot("before-list-drag");
+    hold(pos(280., 366.));
+    motion(pos(280., 198.));
+    release(pos(280., 198.));
+    assert_eq!(ids(), initial);
+    assert_eq!(launches.get(), 1);
+    assert!(!ui.get_holding_card());
+
+    c.receive(
+        (0..14)
+            .map(|i| sample(base, &format!("scroll-{i}.exe")))
+            .collect(),
+    )
+    .unwrap();
+    let before_scroll = ids();
+    hold(pos(280., 198.));
+    let bottom = pos(280., 675.);
+    motion(bottom);
+    for _ in 0..22 {
+        update_timers_and_animations();
+        thread::sleep(Duration::from_millis(20));
+    }
+    release(bottom);
+    let after_scroll = ids();
+    let dropped = after_scroll
+        .iter()
+        .position(|id| *id == before_scroll[0])
+        .unwrap();
+    assert!(
+        dropped > 6,
+        "automatic scrolling should reach past the first screen, got {dropped}"
+    );
+    assert_eq!(launches.get(), 1);
 }
 
 // Exercise a real ShellExecuteW launch without starting any user applications.

@@ -160,10 +160,12 @@ impl Controller {
         self.ui.set_counts(model(counts.into_iter()));
         self.ui.set_list_mode(lib.list_view);
         self.ui.set_alphabetical(lib.alphabetical);
+        self.ui.set_manual_sort(lib.manual_sort);
         self.refresh_apps();
     }
 
     fn refresh_apps(&self) {
+        self.ui.invoke_cancel_reorder();
         let store = self.store.borrow();
         let lib = &store.library;
         let mut icons = self.icons.borrow_mut();
@@ -477,12 +479,24 @@ impl Controller {
         });
         bind!(on_sort, |c| {
             c.report(c.store.borrow_mut().commit(|lib| {
-                lib.alphabetical ^= true;
+                lib.cycle_sort();
                 Ok(())
             }));
             c.ui.invoke_reset_scroll();
             c.refresh();
         });
+        bind!(on_reorder, |c, from, to| {
+            let view = c.ui.get_view() as usize;
+            let query = c.ui.get_query();
+            let result = c
+                .store
+                .borrow_mut()
+                .commit(|lib| lib.reorder(view, &query, from as usize, to as usize));
+            c.report(result);
+            c.refresh();
+        });
+        bind!(on_recent_hint, |c| c
+            .toast("最近使用按启动时间排列，请在其他视图中拖动排序"));
         bind!(on_toggle_list, |c, list| {
             c.report(c.store.borrow_mut().commit(|lib| {
                 lib.list_view = list;
@@ -560,7 +574,7 @@ impl Controller {
 
 fn run() -> Result<()> {
     let exe = std::env::current_exe()?;
-    let controller = Controller::new(exe.parent().context("找不到工具盒子目录")?)?;
+    let controller = Controller::new(exe.parent().context("找不到 Toolbox 目录")?)?;
     controller.ui.run()?;
     Ok(())
 }
@@ -568,7 +582,7 @@ fn run() -> Result<()> {
 fn main() {
     if let Err(err) = run() {
         rfd::MessageDialog::new()
-            .set_title("工具盒子")
+            .set_title("Toolbox")
             .set_level(rfd::MessageLevel::Error)
             .set_description(format!("{err:#}"))
             .show();

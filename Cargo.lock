@@ -4134,7 +4134,6 @@ dependencies = [
  "embed-resource",
  "ico",
  "image",
- "resvg",
  "rfd",
  "serde",
  "serde_json",
